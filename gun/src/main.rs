@@ -4,6 +4,7 @@
 use cortex_m_rt::entry;
 use panic_halt as _;
 use stm32g4::stm32g474 as pac;
+use pac::Peripherals;
 
 mod init;
 
@@ -11,28 +12,88 @@ use init::*;
 
 use tc_com::{TcCom, Message};
 
-const KEEPALIVE_INTERVAL_US: u64 = 1000;
+const KEEPALIVE_SEND_INTERVAL_US: u64 = 1000;
+const KEEPALIVE_MAX_US: u64 = 2000;
 
 #[entry]
 unsafe fn main() -> ! {
     let pac = pac::Peripherals::steal();
     system_init(&pac);
+    time::init(&pac);
+    rgb::init(&pac);
 
     let mut com = TcCom::new(&pac);
 
-    // wait 1000 ms for startup
+    rgb::set_color(&pac, rgb::COLOR_STARTUP);
+
+    // wait 1s before handshake
     time::delay_us(&pac, 1_000_000);
+
     // send startup message
     com.send(&pac, Message::Startup);
+    rgb::set_color(&pac, rgb::COLOR_HANDSHAKE);
 
-    let mut t_last_keepalive = time::time_us(&pac);
+    'startup: loop {
+        if let Some(message) = com.check(&pac) {
+            match message {
+                Message::Startup => {
+                    rgb::set_color(&pac, rgb::COLOR_IDLE);
+                    break 'startup;
+                },
+                _ => fatal_error(&pac),
+            }
+        }
+    }
+
+    let t_now = time::time_us(&pac);
+    let mut t_last_keepalive_send = t_now;
+    let mut t_last_keepalive_receive = t_now;
 
     loop {
         let t_now = time::time_us(&pac);
-        let dt_keepalive = t_now - t_last_keepalive;
-        if dt_keepalive >= KEEPALIVE_INTERVAL_US {
-            t_last_keepalive = t_now;
+
+        let dt_keepalive_send = t_now - t_last_keepalive_send;
+        if dt_keepalive_send >= KEEPALIVE_SEND_INTERVAL_US {
+            t_last_keepalive_send = t_now;
             com.send(&pac, Message::KeepAlive);
         }
+
+        let dt_keepalive_receive = t_now - t_last_keepalive_receive;
+        if dt_keepalive_receive > KEEPALIVE_MAX_US {
+            fatal_error(&pac);
+        }
+
+        while let Some(message) = com.check(&pac) {
+            match message {
+                Message::KeepAlive => {
+                    t_last_keepalive_receive = t_now;
+                },
+                Message::Error => {
+                    fatal_error(&pac);
+                },
+                Message::LowBattery => {
+                    low_battery(&pac);
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+fn fatal_error(pac: &Peripherals) -> ! {
+    loop {
+        rgb::set_color(pac, rgb::COLOR_ERROR);
+        time::delay_us(pac, 300_000);
+        rgb::set_color(pac, rgb::COLOR_OFF);
+        time::delay_us(pac, 300_000);
+    }
+}
+
+fn low_battery(pac: &Peripherals) -> ! {
+    loop {
+        rgb::set_color(pac, rgb::COLOR_LOW_BATTERY_A);
+        time::delay_us(pac, 1_000_000);
+        rgb::set_color(pac, rgb::COLOR_LOW_BATTERY_B);
+        time::delay_us(pac, 1_000_000);
     }
 }

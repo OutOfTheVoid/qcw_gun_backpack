@@ -11,7 +11,7 @@ pub fn init(pac: &Peripherals) {
 }
 
 fn init_gpio(pac: &Peripherals) {
-    pac.GPIOB.moder().write(|w| {
+    pac.GPIOB.moder().modify(|_, w| {
         w
             .moder14().alternate()
             .moder15().alternate()
@@ -21,12 +21,12 @@ fn init_gpio(pac: &Peripherals) {
             .afrh14().af13()
             .afrh15().af13()
     });
-    pac.GPIOB.ospeedr().write(|w| {
+    pac.GPIOB.ospeedr().modify(|_, w| {
         w
             .ospeedr14().high_speed()
             .ospeedr15().high_speed()
     });
-    pac.GPIOB.otyper().write(|w| {
+    pac.GPIOB.otyper().modify(|_, w| {
         w
             .ot14().push_pull()
             .ot15().push_pull()

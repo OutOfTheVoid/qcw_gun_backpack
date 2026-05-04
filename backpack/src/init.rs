@@ -92,6 +92,11 @@ pub fn system_init(pac: &Peripherals) {
     pac.RCC.apb1rstr1().modify(|_, w| w.tim2rst().set_bit());
     pac.RCC.apb1rstr1().modify(|_, w| w.tim2rst().clear_bit());
 
+     // TIM3 - enable and reset
+    pac.RCC.apb1enr1().modify(|_, w| w.tim3en().enabled());
+    pac.RCC.apb1rstr1().modify(|_, w| w.tim3rst().set_bit());
+    pac.RCC.apb1rstr1().modify(|_, w| w.tim3rst().clear_bit());
+
     // TIM5 - enable and reset
     pac.RCC.apb1enr1().modify(|_, w| w.tim5en().enabled());
     pac.RCC.apb1rstr1().modify(|_, w| w.tim5rst().set_bit());

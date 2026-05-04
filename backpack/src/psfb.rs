@@ -22,36 +22,36 @@ pub fn init(pac: &Peripherals) {
 }
 
 fn init_gpio(pac: &Peripherals) {
-    pac.GPIOA.moder().write(|w| {
+    pac.GPIOA.moder().modify(|_, w| {
         w
             .moder8().alternate()
             .moder9().alternate()
             .moder10().alternate()
             .moder11().alternate()
     });
-    pac.GPIOA.afrh().write(|w| {
+    pac.GPIOA.afrh().modify(|_, w| {
         w
             .afrh8().af13()
             .afrh9().af13()
             .afrh10().af13()
             .afrh11().af13()
     });
-    pac.GPIOA.ospeedr().write(|w| {
+    pac.GPIOA.ospeedr().modify(|_, w| {
         w
             .ospeedr8().high_speed()
             .ospeedr9().high_speed()
             .ospeedr10().high_speed()
             .ospeedr11().high_speed()
     });
-    pac.GPIOA.otyper().write(|w| {
+    pac.GPIOA.otyper().modify(|_, w| {
         w
             .ot8().push_pull()
             .ot9().push_pull()
             .ot10().push_pull()
             .ot11().push_pull()
     });
-    pac.GPIOB.moder().write(|w| w.moder13().analog());
-    pac.GPIOB.pupdr().write(|w| w.pupdr13().floating());
+    pac.GPIOB.moder().modify(|_, w| w.moder13().analog());
+    pac.GPIOB.pupdr().modify(|_, w| w.pupdr13().floating());
 }
 
 fn init_cmp(pac: &Peripherals) {

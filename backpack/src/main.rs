@@ -4,6 +4,7 @@
 use cortex_m_rt::entry;
 use panic_halt as _;
 use stm32g4::stm32g474 as pac;
+use pac::Peripherals;
 
 mod init;
 mod debug_led;
@@ -24,19 +25,30 @@ unsafe fn main() -> ! {
     let pac = pac::Peripherals::steal();
 
     system_init(&pac);
+    rgb::init(&pac);
+    rgb::set_color(&pac, rgb::COLOR_STARTUP);
+
     time::init(&pac);
     debug_led::setup(&pac);
     debug_led::set(&pac, false);
-    voltage_monitor::init(&pac);
+    //voltage_monitor::init(&pac);
     psfb::init(&pac);
     qcw_buck::init(&pac);
+
     let mut com = TcCom::new(&pac);
+
+    // wait 1s before handshake
+    time::delay_us(&pac, 1_000_000);
+    rgb::set_color(&pac, rgb::COLOR_HANDSHAKE);
 
     'startup: loop {
         if let Some(message) = com.check(&pac) {
             match message {
-                Message::Startup => break 'startup,
-                _ => error_blink(&pac)
+                Message::Startup => {
+                    rgb::set_color(&pac, rgb::COLOR_IDLE);
+                    break 'startup;
+                },
+                _ => fatal_error(&pac)
             }
         }
     }
@@ -48,28 +60,40 @@ unsafe fn main() -> ! {
         let dt_keepalive = t_now - t_last_keepalive;
 
         if dt_keepalive > KEEPALIVE_MAX_US {
-            error_blink(&pac);
+            fatal_error(&pac);
         }
 
         if let Some(message) = com.check(&pac) {
             match message {
                 Message::KeepAlive => {
+                    com.send(&pac, Message::KeepAlive);
                     t_last_keepalive = t_now;
                 },
-                _ => error_blink(&pac),
+                _ => fatal_error(&pac),
             }
         }
     }
 }
 
-fn error_blink(pac: &pac::Peripherals) -> ! {
+fn fatal_error(pac: &pac::Peripherals) -> ! {
     psfb::set_duty(pac, 0);
     qcw_buck::set_duty(pac, 0);
-
-    let mut state = false;
+    rgb::set_color(&pac, rgb::COLOR_ERROR);
     loop {
-        debug_led::set(pac, state);
-        state = !state;
-        time::delay_us(pac, 50_000);
+        rgb::set_color(pac, rgb::COLOR_ERROR);
+        time::delay_us(pac, 1_000_000);
+        rgb::set_color(pac, rgb::COLOR_OFF);
+        time::delay_us(pac, 1_000_000);
+    }
+}
+
+fn low_battery(pac: &Peripherals) -> ! {
+    psfb::set_duty(pac, 0);
+    qcw_buck::set_duty(pac, 0);
+    loop {
+        rgb::set_color(pac, rgb::COLOR_LOW_BATTERY_A);
+        time::delay_us(pac, 300_000);
+        rgb::set_color(pac, rgb::COLOR_LOW_BATTERY_B);
+        time::delay_us(pac, 300_000);
     }
 }
