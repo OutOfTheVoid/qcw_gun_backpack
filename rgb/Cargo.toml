@@ -1,0 +1,11 @@
+[package]
+name = "rgb"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+stm32g4 = { workspace = true, features = ["stm32g474", "rt"] }
+cortex-m = { workspace = true, features = ["critical-section-single-core"] }
+cortex-m-rt = { workspace = true }
+panic-halt = { workspace = true }
+critical-section = { workspace = true }
