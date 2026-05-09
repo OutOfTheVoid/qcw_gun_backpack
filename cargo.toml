@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["backpack", "gun", "tc_com", "time", "rgb"]
+members = ["backpack", "gun", "control_ui", "tc_com", "ui_com", "time", "rgb"]
 
 [workspace.dependencies]
 stm32g4 = { version = "0.16.0" }
@@ -8,6 +8,7 @@ cortex-m = { version = "0.7.6" }
 cortex-m-rt = "0.7.0"
 panic-halt = "1.0.0"
 critical-section = "1.2.0"
+embedded-alloc = "0.7"
 
 [profile.release]
 debug = 2

@@ -68,8 +68,11 @@ pub fn system_init(pac: &Peripherals) {
         asm::nop();
     }
     // set HPRE to 1 to enable 160 MHz operation
+    // set PPRE2 to 16 to clock the HRTIM at 10 MHz
     pac.RCC.cfgr().modify(|_, w| {
-        w.hpre().div1()
+        w
+            .hpre().div1()
+            .ppre2().div16()
     });
 
     // GPIOA - enable and reset

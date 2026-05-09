@@ -88,6 +88,7 @@ pub const COLOR_IDLE          :(u8, u8, u8) = (128, 128, 128);
 pub const COLOR_ERROR         :(u8, u8, u8) = (128,   0,   0);
 pub const COLOR_LOW_BATTERY_A :(u8, u8, u8) = (255,   0,   0);
 pub const COLOR_LOW_BATTERY_B :(u8, u8, u8) = (  0, 255,   0);
+pub const COLOR_FIRE          :(u8, u8, u8) = (  0,   0, 255);
 
 pub fn set_color(pac: &Peripherals, color: (u8, u8, u8)) {
     pac.TIM3.ccr1().write(|w| w.ccr().set(color.0 as u32));

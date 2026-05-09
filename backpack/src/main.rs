@@ -35,7 +35,7 @@ unsafe fn main() -> ! {
     psfb::init(&pac);
     qcw_buck::init(&pac);
 
-    let mut com = TcCom::new(&pac);
+    let mut com = TcCom::new(&pac, 160_000_000);
 
     // wait 1s before handshake
     time::delay_us(&pac, 1_000_000);

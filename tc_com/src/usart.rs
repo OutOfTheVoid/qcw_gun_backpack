@@ -7,14 +7,13 @@ PB7 - AF7 - USART1_RX
 
 const BAUD_RATE: u32 = 100_000;
 
-pub fn init(pac: &Peripherals) {
+pub fn init(pac: &Peripherals, apb_speed: u32) {
     init_gpio(pac);
-    init_usart(pac);
+    init_usart(pac, apb_speed);
 }
 
-fn init_usart(pac: &Peripherals) {
-    // 160 MHz / 16 = 10 MHz
-    pac.USART1.presc().modify(|_, w| w.prescaler().div16());
+fn init_usart(pac: &Peripherals, apb_speed: u32) {
+    pac.USART1.presc().modify(|_, w| w.prescaler().div1());
     // 8 bits
     pac.USART1.cr1().modify(|_, w| {
         w
@@ -22,7 +21,7 @@ fn init_usart(pac: &Peripherals) {
             .m1().clear_bit()
             .fifoen().enabled()
     });
-    pac.USART1.brr().modify(|_, w| w.brr().set((10_000_000 / BAUD_RATE) as u16));
+    pac.USART1.brr().modify(|_, w| w.brr().set((apb_speed / BAUD_RATE) as u16));
     // 1 stop bit
     pac.USART1.cr2().modify(|_, w| {
         w
