@@ -122,4 +122,9 @@ pub fn system_init(pac: &Peripherals) {
     pac.RCC.apb2rstr().modify(|_, w| w.usart1rst().set_bit());
     pac.RCC.apb2rstr().modify(|_, w| w.usart1rst().clear_bit());
 
+    // ADC 1 / 2 - enable and reset
+    pac.RCC.ahb2enr().modify(|_, w| w.adc12en().enabled());
+    pac.RCC.ahb2rstr().modify(|_, w| w.adc12rst().set_bit());
+    pac.RCC.ahb2rstr().modify(|_, w| w.adc12rst().clear_bit());
+
 }

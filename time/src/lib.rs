@@ -4,6 +4,9 @@
 
 use stm32g4::stm32g474::Peripherals;
 
+mod polled_timer;
+pub use polled_timer::*;
+
 pub fn init(pac: &Peripherals) {
     pac.TIM2.cr1().write(|w| {
         w

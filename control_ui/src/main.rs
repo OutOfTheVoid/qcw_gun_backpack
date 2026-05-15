@@ -12,7 +12,6 @@ mod vfd;
 mod control_panel;
 
 use init::*;
-use ui_com::{Message, UiCom};
 use embedded_alloc::LlffHeap;
 
 use crate::vfd::Framebuffer;
@@ -35,6 +34,8 @@ unsafe fn main() -> ! {
     debug_led::set(&pac, false);
     time::init(&pac);
     vfd::init(&pac, 160_000_000);
+
+    time::delay_us(&pac, 500_000);
 
     let mut control_panel = control_panel::ControlPanel::init(&pac);
 

@@ -11,9 +11,9 @@ const FIRE_COOLDOWN: u64 = 100_000;
 impl Trigger {
     pub fn new(pac: &Peripherals) -> Self {
         pac.GPIOA.moder().modify(|_, w| w.moder15().input());
-        pac.GPIOC.moder().modify(|_, w| w.moder11().input());
+        pac.GPIOA.moder().modify(|_, w| w.moder11().input());
         pac.GPIOA.pupdr().modify(|_, w| w.pupdr15().pull_down());
-        pac.GPIOC.pupdr().modify(|_, w| w.pupdr11().pull_down());
+        pac.GPIOA.pupdr().modify(|_, w| w.pupdr11().pull_down());
         Self {
             last_state: None,
             last_time: time_us(pac),
@@ -21,7 +21,7 @@ impl Trigger {
     }
 
     pub fn check(&mut self, pac: &Peripherals) -> bool {
-        let a = pac.GPIOC.idr().read().idr11().bit_is_set();
+        let a = pac.GPIOA.idr().read().idr11().bit_is_set();
         let b = pac.GPIOA.idr().read().idr15().bit_is_set();
 
         let trigger_state = a & !b;
@@ -42,5 +42,11 @@ impl Trigger {
         } else {
             false
         }
+    }
+
+    pub fn on_cooldown(&self, pac: &Peripherals) -> bool {
+        let t_now = time::time_us(pac);
+        let dt_last_fire = t_now - self.last_time;
+        dt_last_fire < FIRE_COOLDOWN
     }
 }

@@ -42,6 +42,10 @@ const CLEAR_BYTE: u8 = 0x12;
 pub fn init(pac: &Peripherals, apb_speed: u32) {
     init_gpio(pac);
     init_usart(pac, apb_speed);
+    reset(pac);
+}
+
+pub fn reset(pac: &Peripherals) {
     write_byte_a(pac, CLEAR_BYTE);
     write_byte_b(pac, CLEAR_BYTE);
 }

@@ -115,4 +115,9 @@ pub fn system_init(pac: &Peripherals) {
     pac.RCC.apb2rstr().modify(|_, w| w.usart1rst().set_bit());
     pac.RCC.apb2rstr().modify(|_, w| w.usart1rst().clear_bit());
 
+    // USART2 - enable and reset
+    pac.RCC.apb1enr1().modify(|_, w| w.usart2en().enabled());
+    pac.RCC.apb1rstr1().modify(|_, w| w.usart2rst().set_bit());
+    pac.RCC.apb1rstr1().modify(|_, w| w.usart2rst().clear_bit());
+
 }

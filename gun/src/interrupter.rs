@@ -30,8 +30,8 @@ pub fn init_timer(pac: &Peripherals) {
     pac.HRTIM_MASTER.cr().modify(|_, w| w.tdcen().enabled());
 }
 
-pub fn get_state(pac: &Peripherals) -> bool {
-    false
+pub fn is_active(pac: &Peripherals) -> bool {
+    pac.GPIOB.idr().read().idr14().is_high()
 }
 
 pub fn start(pac: &Peripherals, time_us: u16) {

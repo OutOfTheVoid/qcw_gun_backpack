@@ -48,7 +48,11 @@ fn init_gpio(pac: &Peripherals) {
             .moder7().alternate()
     });
     pac.GPIOB.otyper().modify(|_, w| w.ot7().push_pull());
-    pac.GPIOB.pupdr().modify(|_, w| w.pupdr7().pull_down());
+    pac.GPIOB.pupdr().modify(|_, w| w.pupdr6().pull_down());
+}
+
+pub fn flush_rx(pac: &Peripherals) {
+    while try_read_byte(pac).is_some() {}
 }
 
 pub fn try_write_byte(pac: &Peripherals, byte: u8) -> bool {

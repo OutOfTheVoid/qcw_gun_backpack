@@ -12,12 +12,14 @@ mod trigger;
 
 use init::*;
 
-use tc_com::{TcCom, Message};
+use tc_com::{TcCom, Message as BMessage};
+use time::PolledTimer;
+use ui_com::{UiCom, Message as CMessage};
 
 use crate::trigger::Trigger;
 
-const KEEPALIVE_SEND_INTERVAL_US: u64 = 1000;
-const KEEPALIVE_MAX_US: u64 = 2000;
+const KEEPALIVE_SEND_INTERVAL_US: u64 = 10_000;
+const KEEPALIVE_MAX_US: u64 = 20_000;
 
 #[entry]
 unsafe fn main() -> ! {
@@ -25,45 +27,59 @@ unsafe fn main() -> ! {
     system_init(&pac);
     time::init(&pac);
     rgb::init(&pac);
-    interrupter::init(&pac);
-    let mut trigger = Trigger::new(&pac);
-    //let mut com = TcCom::new(&pac, 10_000_000);
+    //interrupter::init(&pac);
+    //let mut trigger = Trigger::new(&pac);
+    let mut backpack = TcCom::new(&pac, 10_000_000);
+    let mut control = UiCom::new(&pac, 160_000_000); 
 
     rgb::set_color(&pac, rgb::COLOR_STARTUP);
+    if let Err(()) = backpack.handshake(&pac, 5_000_000) {
+        fatal_error(&pac);
+    }
 
-    // wait 1s before handshake
-    //time::delay_us(&pac, 1_000_000);
+    rgb::set_color(&pac, rgb::COLOR_IDLE);
 
-    // send startup message
-    //com.send(&pac, Message::Startup);
-    rgb::set_color(&pac, rgb::COLOR_HANDSHAKE);
+    
+    let t_now = time::time_us(&pac);
+    let mut t_last_keepalive_send = 0;
+    let mut t_last_keepalive_receive = t_now;
+    
+    /*const WICK_TIME: u64 = 500;
+    const DECAY_TIME: u64 = 500;
+    let mut ramp_time: u64 = 1000;
+    let mut break_time: u64 = 400_000;
+    let mut burst_count: u8 = 1;
+    let mut burst_index: u8 = 0;
 
-    /*'startup: loop {
-        if let Some(message) = com.check(&pac) {
-            match message {
-                Message::Startup => {
-                    rgb::set_color(&pac, rgb::COLOR_IDLE);
-                    break 'startup;
-                },
-                _ => fatal_error(&pac),
-            }
-        }
-    }*/
-
-    #[allow(unused)]
-    let mut charge_voltage = 0;
-
-    //let t_now = time::time_us(&pac);
-    //let mut t_last_keepalive_send = t_now;
-    //let mut t_last_keepalive_receive = t_now;
-
+    let mut firing: bool = false;
+    let mut in_break: bool = false;
+    let mut break_timer = PolledTimer::new(0, &pac);
+    */
     loop {
-        /*let t_now = time::time_us(&pac);
+        let t_now = time::time_us(&pac);
 
         let dt_keepalive_send = t_now - t_last_keepalive_send;
         if dt_keepalive_send >= KEEPALIVE_SEND_INTERVAL_US {
+            backpack.send(&pac, BMessage::KeepAlive);
             t_last_keepalive_send = t_now;
-            com.send(&pac, Message::KeepAlive);
+        }
+
+        while let Some(message) = backpack.check(&pac) {
+            match message {
+                BMessage::KeepAlive => {
+                    t_last_keepalive_receive = t_now;
+                },
+                BMessage::Error => {
+                    fatal_error(&pac);
+                },
+                BMessage::LowBattery => {
+                    low_battery(&pac);
+                },
+                BMessage::ReportChargeVoltage(voltage) => {
+                    control.send(&pac, CMessage::ReportChargeVoltage(voltage));
+                },
+                _ => {}
+            }
         }
 
         let dt_keepalive_receive = t_now - t_last_keepalive_receive;
@@ -71,28 +87,63 @@ unsafe fn main() -> ! {
             fatal_error(&pac);
         }
 
-        while let Some(message) = com.check(&pac) {
+        while let Some(message) = control.check(&pac) {
             match message {
-                Message::KeepAlive => {
-                    t_last_keepalive_receive = t_now;
+                CMessage::CommandChargeVoltage(voltage) => {
+                    backpack.send(&pac, BMessage::SetChargeVoltage(voltage as u16));
+                },/*
+                CMessage::CommandRampAmpPct(percent) => {
+                    backpack.send(&pac, BMessage::SetRampScale(percent));
                 },
-                Message::Error => {
-                    fatal_error(&pac);
+                CMessage::CommandStarburstPct(percent) => {
+                    backpack.send(&pac, BMessage::SetStarburstScale(percent));
                 },
-                Message::LowBattery => {
-                    low_battery(&pac);
+                CMessage::CommandRampTime(time) => {
+                    ramp_time = time as u64;
+                    backpack.send(&pac, BMessage::SetRampTime(time as u16));
                 },
-                Message::ReportChargeVoltage(voltage) => {
-                    charge_voltage = voltage;
+                CMessage::CommandStarburstTime(time) => {
+                    backpack.send(&pac, BMessage::SetStarburstTime(time as u16));
                 },
+                CMessage::CommandBurstCount(count) => {
+                    burst_count = count;
+                },
+                CMessage::CommandBreakTime(time) => {
+                    break_time = time as u64 * 1000;
+                }*/
                 _ => {}
             }
-        }*/
-
-        if trigger.check(&pac) {
-            interrupter::start(&pac, 20_000);
         }
-        
+
+        /*if !firing && trigger.check(&pac) {
+            backpack.send(&pac, BMessage::Start);
+            time::delay_us(&pac, 1);
+            interrupter::start(&pac, (ramp_time + WICK_TIME + DECAY_TIME) as u16);
+            rgb::set_color(&pac, rgb::COLOR_FIRE);
+            firing = true;
+            in_break = false;
+            burst_index = 1;
+        }
+
+        if firing && !trigger.on_cooldown(&pac) && !interrupter::is_active(&pac) {
+            if !in_break {
+                if burst_index == burst_count {
+                    firing = false;
+                    rgb::set_color(&pac, rgb::COLOR_IDLE);
+                } else {
+                    in_break = true;
+                    break_timer.reset_with_period(&pac, break_time);
+                }
+            } else {
+                if break_timer.check(&pac) {
+                    backpack.send(&pac, BMessage::Start);
+                    time::delay_us(&pac, 1);
+                    interrupter::start(&pac, (ramp_time + WICK_TIME + DECAY_TIME) as u16);
+                    burst_index += 1;
+                    in_break = false;
+                }
+            }
+        }*/
     }
 }
 

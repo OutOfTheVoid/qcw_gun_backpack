@@ -5,6 +5,7 @@ use stm32g4::stm32g474::Peripherals;
 mod usart;
 
 const MAX_MESSAGE_LENGTH: usize = 4;
+const FRAMING_COUNT: usize = 2;
 
 pub struct TcCom {
     rx_buffer: [u8; MAX_MESSAGE_LENGTH],
@@ -29,25 +30,25 @@ pub enum Message {
     LowBattery,
 
     // 0b1111_0000
-    Stop,
+    Start,
 
     // 0b0000_0001 <state>
     DebugLedWrite(bool),
 
-    // 0b0001_0000 <low> <high> 
-    SetBuckScale(u16),
+    // 0b0001_0000 <pct> 
+    SetRampScale(u8),
 
-    // 0b0001_0001 <low> <high>
-    SetRampStartPower(u16),
+    // 0b0001_0001 <pct> 
+    SetStarburstScale(u8),
 
     // 0b0010_0000 <low> <high>
     SetRampTime(u16),
 
     // 0b0010_0001 <low> <high>
-    SetRampStartupTime(u16),
+    SetStarburstTime(u16),
 
-    // 0b0010_0010 <low> <high>
-    SetRampKneeTime(u16),
+    // 0b0010_0011 <vlow> <vhigh>
+    SetChargeVoltage(u16),
 
     // 0b0011_0000 <low> <high>
     ReportChargeVoltage(u32),
@@ -65,11 +66,27 @@ impl TcCom {
         }
     }
 
+    pub fn handshake(&mut self, pac: &Peripherals, timeout: u64) -> Result<(), ()> {
+        usart::flush_rx(pac);
+        time::delay_us(pac, timeout / 2);
+        let t_start = time::time_us(pac);
+        self.send(pac, Message::Startup);
+        while (time::time_us(pac) - t_start) < timeout {
+            match self.check(pac) {
+                Some(Message::Startup) => return Ok(()),
+                _ => {}
+            }
+        }
+        Err(())
+    }
+
     pub fn check(&mut self, pac: &Peripherals) -> Option<Message> {
-        if self.rx_count == 0 {
+        while self.rx_count == 0 {
             if let Some(byte) = usart::try_read_byte(pac) {
-                self.rx_buffer[0] = byte;
-                self.rx_count += 1;
+                if byte != 0 {
+                    self.rx_buffer[0] = byte;
+                    self.rx_count = 1;
+                }
             } else {
                 return None;
             }
@@ -89,17 +106,15 @@ impl TcCom {
             },
             0b1111_0000 => {
                 self.rx_count = 0;
-                return Some(Message::Stop)
+                return Some(Message::Start)
             },
-            0b0000_0001 => {
-                2
-            },
-            0b0001_0000 | 
-            0b0001_0001 |
+            0b0000_0001 |
+            0b0001_0000 |
+            0b0001_0001 => 2,
+            0b0011_0000 |
             0b0010_0000 |
             0b0010_0001 |
-            0b0010_0010 |
-            0b0011_0000 => {
+            0b0010_0011 => {
                 3
             },
             _ => {
@@ -122,29 +137,33 @@ impl TcCom {
             },
             0b0001_0000 => {
                 self.rx_count = 0;
-                Some(Message::SetBuckScale(self.rx_buffer[1] as u16 | ((self.rx_buffer[2] as u16) << 8)))
+                let pct = self.rx_buffer[1];
+                Some(Message::SetRampScale(pct))
             },
             0b0001_0001 => {
                 self.rx_count = 0;
-                Some(Message::SetRampStartPower(self.rx_buffer[1] as u16 | ((self.rx_buffer[2] as u16) << 8)))
+                let pct = self.rx_buffer[1];
+                Some(Message::SetStarburstScale(pct))
             },
             0b0010_0000 => {
                 self.rx_count = 0;
-                Some(Message::SetRampTime(self.rx_buffer[1] as u16 | ((self.rx_buffer[2] as u16) << 8)))
+                let ramp_time = self.rx_buffer[1] as u16 | ((self.rx_buffer[2] as u16) << 8);
+                Some(Message::SetRampTime(ramp_time))
             },
             0b0010_0001 => {
                 self.rx_count = 0;
-                Some(Message::SetRampStartupTime(self.rx_buffer[1] as u16 | ((self.rx_buffer[2] as u16) << 8)))
+                let starburst_time = self.rx_buffer[1] as u16 | ((self.rx_buffer[2] as u16) << 8);
+                Some(Message::SetStarburstTime(starburst_time))
             },
-            0b0010_0010 => {
+            0b0010_0011 => {
                 self.rx_count = 0;
-                Some(Message::SetRampKneeTime(self.rx_buffer[1] as u16 | ((self.rx_buffer[2] as u16) << 8)))
+                let voltage = self.rx_buffer[1] as u16 | ((self.rx_buffer[2] as u16) << 8);
+                Some(Message::SetChargeVoltage(voltage))
             },
             0b0011_0000 => {
                 self.rx_count = 0;
-                let unscaled_value = self.rx_buffer[1] as u16 | ((self.rx_buffer[2] as u16) << 8);
-                let scaled_voltage = (unscaled_value * 500) / 0xFFFF;
-                Some(Message::ReportChargeVoltage(scaled_voltage as u32))
+                let voltage = self.rx_buffer[1] as u16 | ((self.rx_buffer[2] as u16) << 8);
+                Some(Message::ReportChargeVoltage(voltage as u32))
             },
             _ => {
                 self.rx_count = 0;
@@ -173,44 +192,41 @@ impl TcCom {
                 tx_buffer[1] = if state { 0xFF } else { 0 };
                 2
             },
-            Message::SetBuckScale(scale) => {
+            Message::SetRampScale(pct) => {
                 tx_buffer[0] = 0b0001_0000;
-                tx_buffer[1] = scale as u8;
-                tx_buffer[2] = (scale >> 8) as u8;
-                3
+                tx_buffer[1] = pct;
+                2
             },
-            Message::SetRampStartPower(power) => {
-                tx_buffer[0] = 0b0001_0001;
-                tx_buffer[1] = power as u8;
-                tx_buffer[2] = (power >> 8) as u8;
-                3
+            Message::SetStarburstScale(pct) => {
+                tx_buffer[0] = 0b0001_0000;
+                tx_buffer[1] = pct;
+                2
             },
-            Message::SetRampTime(time_us) => {
+            Message::SetRampTime(time) => {
                 tx_buffer[0] = 0b0010_0000;
-                tx_buffer[1] = time_us as u8;
-                tx_buffer[2] = (time_us >> 8) as u8;
+                tx_buffer[1] = time as u8;
+                tx_buffer[2] = (time >> 8) as u8;
                 3
             },
-            Message::SetRampStartupTime(time_us) => {
-                tx_buffer[0] = 0b0010_0000;
-                tx_buffer[1] = time_us as u8;
-                tx_buffer[2] = (time_us >> 8) as u8;
+            Message::SetStarburstTime(time) => {
+                tx_buffer[0] = 0b0010_0001;
+                tx_buffer[1] = time as u8;
+                tx_buffer[2] = (time >> 8) as u8;
                 3
             },
-            Message::SetRampKneeTime(time_us) => {
-                tx_buffer[0] = 0b0010_0000;
-                tx_buffer[1] = time_us as u8;
-                tx_buffer[2] = (time_us >> 8) as u8;
+            Message::SetChargeVoltage(voltage) => {
+                tx_buffer[0] = 0b0010_0011;
+                tx_buffer[1] = voltage as u8;
+                tx_buffer[2] = (voltage >> 8) as u8;
                 3
             },
             Message::ReportChargeVoltage(voltage) => {
                 tx_buffer[0] = 0b0011_0000;
-                let scaled_value = (voltage * 0xFFFF) / 500;
-                tx_buffer[1] = scaled_value as u8;
-                tx_buffer[2] = (scaled_value >> 8) as u8;
+                tx_buffer[1] = voltage as u8;
+                tx_buffer[2] = (voltage >> 8) as u8;
                 3
             }
-            Message::Stop => {
+            Message::Start => {
                 tx_buffer[0] = 0b1111_0000;
                 1
             },
@@ -219,6 +235,9 @@ impl TcCom {
                 1
             }
         };
+        for _ in 0..FRAMING_COUNT {
+            usart::write_byte(pac, 0x00);
+        }
         for i in 0..count {
             usart::write_byte(pac, tx_buffer[i]);
         }

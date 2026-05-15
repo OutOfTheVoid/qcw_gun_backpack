@@ -71,3 +71,7 @@ pub fn try_read_byte(pac: &Peripherals) -> Option<u8> {
         None
     }
 }
+
+pub fn flush_rx(pac: &Peripherals) {
+    while try_read_byte(pac).is_some() {}
+}

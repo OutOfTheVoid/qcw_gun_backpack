@@ -12,4 +12,5 @@ panic-halt = { workspace = true }
 critical-section = { workspace = true }
 time = { path = "../time" }
 tc_com = { path = "../tc_com" }
+ui_com = { path = "../ui_com" }
 rgb = { path = "../rgb" }

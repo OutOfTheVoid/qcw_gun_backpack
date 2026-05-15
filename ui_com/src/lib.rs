@@ -5,7 +5,7 @@ use stm32g4::stm32g474::Peripherals;
 mod usart;
 
 pub enum Message {
-    // 0b0000_0000 vlow, vhigh
+    // 0b0100_0000 vlow, vhigh
     ReportChargeVoltage(u32),
     // 0b1000_0000 vlow, vhigh
     CommandChargeVoltage(u32),
@@ -19,11 +19,14 @@ pub enum Message {
     CommandStarburstPct(u8),
     // 0b1000_0101 cnt
     CommandBurstCount(u8),
+    // 0b1000_0110 tlow, thigh
+    CommandBreakTime(u32),
     // something invalid
     Error,
 }
 
 const MAX_MESSAGE_LENGTH: usize = 4;
+const FRAMING_BYTES: usize = 2;
 
 pub struct UiCom {
     rx_buffer: [u8; MAX_MESSAGE_LENGTH],
@@ -33,6 +36,8 @@ pub struct UiCom {
 impl UiCom {
     pub fn new(pac: &Peripherals, apb_speed: u32) -> Self {
         usart::init(pac, apb_speed);
+        usart::flush_rx(pac);
+        time::delay_us(pac, 100_000);
         Self {
             rx_buffer: [0u8; MAX_MESSAGE_LENGTH],
             rx_count: 0,
@@ -40,19 +45,22 @@ impl UiCom {
     }
 
     pub fn check(&mut self, pac: &Peripherals) -> Option<Message> {
-        if self.rx_count == 0 {
+        while self.rx_count == 0 {
             if let Some(byte) = usart::try_read_byte(pac) {
-                self.rx_buffer[0] = byte;
-                self.rx_count += 1;
+                if byte != 0 {
+                    self.rx_buffer[0] = byte;
+                    self.rx_count = 1;
+                }
             } else {
                 return None;
             }
         }
         let expected_length = match self.rx_buffer[0] {
-            0b0000_0000 |
+            0b0100_0000 |
             0b1000_0000 |
             0b1000_0001 |
-            0b1000_0011 => 3,
+            0b1000_0011 |
+            0b1000_0110 => 3,
             0b1000_0010 |
             0b1000_0100 |
             0b1000_0101 => 2,
@@ -70,18 +78,18 @@ impl UiCom {
             }
         };
         match self.rx_buffer[0] {
-            0b0000_0000 => {
-                let voltage = (self.rx_buffer[1] as u32) | ((self.rx_buffer[2] as u32) << 2);
+            0b0100_0000 => {
+                let voltage = (self.rx_buffer[1] as u32) | ((self.rx_buffer[2] as u32) << 8);
                 self.rx_count = 0;
                 Some(Message::ReportChargeVoltage(voltage))
             },
             0b1000_0000 => {
-                let voltage = (self.rx_buffer[1] as u32) | ((self.rx_buffer[2] as u32) << 2);
+                let voltage = (self.rx_buffer[1] as u32) | ((self.rx_buffer[2] as u32) << 8);
                 self.rx_count = 0;
                 Some(Message::CommandChargeVoltage(voltage))
             },
             0b1000_0001 => {
-                let time = (self.rx_buffer[1] as u32) | ((self.rx_buffer[2] as u32) << 2);
+                let time = (self.rx_buffer[1] as u32) | ((self.rx_buffer[2] as u32) << 8);
                 self.rx_count = 0;
                 Some(Message::CommandRampTime(time))
             },
@@ -91,7 +99,7 @@ impl UiCom {
                 Some(Message::CommandRampAmpPct(pct))
             },
             0b1000_0011 => {
-                let time = (self.rx_buffer[1] as u32) | ((self.rx_buffer[2] as u32) << 2);
+                let time = (self.rx_buffer[1] as u32) | ((self.rx_buffer[2] as u32) << 8);
                 self.rx_count = 0;
                 Some(Message::CommandStarburstTime(time))
             },
@@ -100,11 +108,16 @@ impl UiCom {
                 self.rx_count = 0;
                 Some(Message::CommandStarburstPct(pct))
             },
-            0b1000_0010 => {
+            0b1000_0101 => {
                 let count = self.rx_buffer[1];
                 self.rx_count = 0;
                 Some(Message::CommandBurstCount(count))
             },
+            0b1000_0110 => {
+                let time = (self.rx_buffer[1] as u32) | ((self.rx_buffer[2] as u32) << 8);
+                self.rx_count = 0;
+                Some(Message::CommandBreakTime(time))
+            }
             _ => {
                 self.rx_count = 0;
                 Some(Message::Error)
@@ -116,7 +129,7 @@ impl UiCom {
         let mut tx_buffer = [0u8; MAX_MESSAGE_LENGTH];
         let count = match message {
             Message::ReportChargeVoltage(voltage) => {
-                tx_buffer[0] = 0b0000_0000;
+                tx_buffer[0] = 0b0100_0000;
                 tx_buffer[1] = voltage as u8;
                 tx_buffer[2] = (voltage >> 8) as u8;
                 3
@@ -156,11 +169,21 @@ impl UiCom {
                 2
             },
 
+            Message::CommandBreakTime(time) => {
+                tx_buffer[0] = 0b1000_0110;
+                tx_buffer[1] = time as u8;
+                tx_buffer[2] = (time >> 8) as u8;
+                3
+            },
+
             Message::Error => {
                 tx_buffer[0] = 0xFF;
                 1
             }
         };
+        for _ in 0..FRAMING_BYTES {
+            usart::write_byte(pac, 0);
+        }
         for i in 0..count {
             usart::write_byte(pac, tx_buffer[i]);
         }

@@ -9,3 +9,4 @@ cortex-m = { workspace = true, features = ["critical-section-single-core"] }
 cortex-m-rt = { workspace = true }
 panic-halt = { workspace = true }
 critical-section = { workspace = true }
+time = { path = "../time" }

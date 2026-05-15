@@ -78,7 +78,7 @@ fn init_adc(pac: &Peripherals) {
         w
             .rovse().enabled()
             .trovs().automatic()
-            .ovsr().os16()
+            .ovsr().os4()
             .ovss().no_shift()
     });
     // setup 4x oversampling for the charging voltage
@@ -90,8 +90,8 @@ fn init_adc(pac: &Peripherals) {
             .ovss().no_shift()
     });
     // configure sample time for each adc
-    pac.ADC1.smpr1().write(|w| w.smp0().cycles47_5());
-    pac.ADC2.smpr1().write(|w| w.smp0().cycles47_5());
+    pac.ADC1.smpr1().write(|w| w.smp0().cycles640_5());
+    pac.ADC2.smpr1().write(|w| w.smp0().cycles640_5());
     // setup samples
     pac.ADC1.sqr1().write(|w| unsafe {
         w
@@ -125,5 +125,13 @@ fn init_adc(pac: &Peripherals) {
     }
     pac.ADC1.cr().modify(|_, w| w.adstart().start_conversion());
     pac.ADC2.cr().modify(|_, w| w.adstart().start_conversion());
+}
+
+pub fn get_battery_mv(pac: &Peripherals) -> u32 {
+    ((pac.ADC1.dr().read().bits() as u32) * 24_000) / 0xFFFF
+}
+
+pub fn get_charge_v(pac: &Peripherals) -> u32 {
+    ((pac.ADC2.dr().read().bits() as u32) * 400) / 0x2698
 }
 

@@ -98,7 +98,7 @@ fn init_dac(pac: &Peripherals) {
 const SWITCHING_FREQUENCY_HZ: u32 = 100_000;
 const CLOCK_FREQUENCY: u32 = 160_000_000;
 const PWM_PERIOD: u32 = CLOCK_FREQUENCY / SWITCHING_FREQUENCY_HZ;
-const MIN_DEADTIME: u32 = 8;
+const MIN_DEADTIME: u32 = 4;
 const BLANKING_TIME: u32 = 20;
 const SLOPE_COMPENSATION_DECREMENT_PERIOD: u32 = (PWM_PERIOD - BLANKING_TIME) / 256; // go down 128 steps in a period
 
@@ -134,7 +134,12 @@ fn init_hrtim(pac: &Peripherals) {
             .dtr().set(4)
     });
     // enable deadtime
-    pac.HRTIM_TIMA.outr().modify(|_, w| w.dten().enabled());
+    pac.HRTIM_TIMA.outr().modify(|_, w| {
+        w
+            .dten().enabled()
+            .idlem1().clear_bit()
+            .idlem2().set_bit()
+    });
     //
     pac.HRTIM_TIMA.cmp2r().write(|w| w.cmp().set(SLOPE_COMPENSATION_DECREMENT_PERIOD as u16));
     pac.HRTIM_TIMA.cr2().modify(|_, w| {
@@ -179,7 +184,12 @@ fn init_hrtim(pac: &Peripherals) {
             .dtr().set(4)
     });
     // enable deadtime
-    pac.HRTIM_TIMB.outr().write(|w| w.dten().enabled());
+    pac.HRTIM_TIMB.outr().write(|w| {
+        w
+            .dten().enabled()
+            .idlem1().clear_bit()
+            .idlem2().set_bit()
+    });
 
     // setup comparator input
     pac.HRTIM_COMMON.eecr1().write(|w| {
@@ -214,6 +224,25 @@ fn init_hrtim(pac: &Peripherals) {
 /// sets the maximum duty cycle of the PSFB (range: 0x0000 - 0xFFFF)
 pub fn set_duty(pac: &Peripherals, duty: u16) {
     let period = (duty as u32 * PWM_PERIOD) >> 16;
-    let adjusted_period = period.max(MIN_DEADTIME);
-    pac.HRTIM_TIMA.cmp1r().write(|w| w.cmp().set(adjusted_period as u16));
+    if period <= MIN_DEADTIME {
+        pac.HRTIM_TIMA.cmp1r().write(|w| w.cmp().set(MIN_DEADTIME as u16));
+        pac.HRTIM_COMMON.odisr().write(|w| {
+            w
+                .ta1odis().disable()
+                .ta2odis().disable()
+                .tb1odis().disable()
+                .tb2odis().disable()
+        });
+    } else {
+        pac.HRTIM_MASTER.cmp1r().write(|w| w.cmp().set(period as u16));
+        if pac.HRTIM_COMMON.odsr().read().ta1ods().is_idle() {
+            pac.HRTIM_COMMON.oenr().modify(|_, w| {
+                w
+                    .ta1oen().enable()
+                    .ta2oen().enable()
+                    .tb1oen().enable()
+                    .tb2oen().enable()
+            });
+        }
+    }
 }

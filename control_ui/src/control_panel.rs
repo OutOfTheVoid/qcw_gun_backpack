@@ -1,18 +1,23 @@
+use core::task::Poll;
+
 use alloc::format;
 use stm32g4::stm32g474::Peripherals;
 use ui_com::{Message, UiCom};
+use time::PolledTimer;
 
-use crate::vfd::{self, Framebuffer};
+use crate::{debug_led, vfd::{self, Framebuffer}};
 struct EncoderState {
     last_a: bool,
     last_b: bool,
+    accumulator: i32,
 }
 
 impl EncoderState {
     fn init(a: bool, b: bool) -> Self {
         Self {
             last_a: a,
-            last_b: b
+            last_b: b,
+            accumulator: 0,
         }
     }
 
@@ -38,7 +43,16 @@ impl EncoderState {
         };
         self.last_a = a;
         self.last_b = b;
-        delta
+        self.accumulator += delta;
+        if self.accumulator > 4 {
+            self.accumulator -= 4;
+            1
+        } else if self.accumulator < -4 {
+            self.accumulator += 4;
+            -1
+        } else {
+            0
+        }
     }
 }
 
@@ -74,14 +88,10 @@ const UDPATE_RAMP_AMPLITUDE          : u32 = 1 << 3;
 const UPDATE_STARBURST_TIME          : u32 = 1 << 4;
 const UPDATE_STARBURST_PCT           : u32 = 1 << 5;
 const UPDATE_BURST_COUNT             : u32 = 1 << 6;
+const UPDATE_BREAK_TIME              : u32 = 1 << 7;
 
 pub struct ControlPanel {
-    bus_voltage_encoder: EncoderState,
-    ramp_time_encoder: EncoderState,
-    ramp_amplitude_encoder: EncoderState,
-    starburst_time_encoder: EncoderState,
-    starburst_pct_encoder: EncoderState,
-    burst_count_encoder: EncoderState,
+    encoders: [EncoderState; 7],
 
     bus_voltage: RangedCounter,
     ramp_time: RangedCounter,
@@ -89,6 +99,9 @@ pub struct ControlPanel {
     starburst_time: RangedCounter,
     starburst_pct: RangedCounter,
     burst_cnt: RangedCounter,
+    break_time: RangedCounter,
+
+    display_reset_timer: PolledTimer,
 
     charge_voltage: u32,
 
@@ -97,68 +110,134 @@ pub struct ControlPanel {
 }
 
 /*
-PA0: BUS_VOLTAGE_A
-PA1: BUS_VOLTAGE_B
+PA0: ENC1_A
+PA1: ENC1_B
 
-PA2: RAMP_TIME_A
-PA3: RAMP_TIME_B
+PA2: ENC2_A
+PA3: ENC2_B
 
-PA4: RAMP_AMP_A
-PA5: RAMP_AMP_B
+PA4: ENC3_A
+PA5: ENC3_B
 
-PA6: STARBURST_TIME_A
-PA7: STARBURST_TIME_B
+PA6: ENC4_A
+PA7: ENC4_B
 
-PB0: STARBURST_PCT_A
-PB1: STARBURST_PCT_B
+PB0: ENC5_A
+PB1: ENC5_B
 
-PB10: BURST_COUNT_A
-PB11: BURST_COUNT_B
+PB10: ENC6_A
+PB11: ENC6_B
+
+PB12: ENC7_A
+PB13: ENC7_B
 */
 
 impl ControlPanel {
     pub fn init(pac: &Peripherals) -> Self {
         Self::init_gpio(pac);
+        vfd::reset(pac);
         let (a, b) = ( pac.GPIOA.idr().read().idr0().bit_is_set(),  pac.GPIOA.idr().read().idr1().bit_is_set());
         let (c, d) = ( pac.GPIOA.idr().read().idr2().bit_is_set(),  pac.GPIOA.idr().read().idr3().bit_is_set());
         let (e, f) = ( pac.GPIOA.idr().read().idr4().bit_is_set(),  pac.GPIOA.idr().read().idr5().bit_is_set());
         let (g, h) = ( pac.GPIOA.idr().read().idr6().bit_is_set(),  pac.GPIOA.idr().read().idr7().bit_is_set());
         let (i, j) = ( pac.GPIOB.idr().read().idr0().bit_is_set(),  pac.GPIOB.idr().read().idr1().bit_is_set());
         let (k, l) = (pac.GPIOB.idr().read().idr10().bit_is_set(), pac.GPIOB.idr().read().idr11().bit_is_set());
+        let (m, n) = (pac.GPIOB.idr().read().idr12().bit_is_set(), pac.GPIOB.idr().read().idr13().bit_is_set());
         Self {
-            bus_voltage_encoder: EncoderState::init(a, b),
-            ramp_time_encoder: EncoderState::init(c, d),
-            ramp_amplitude_encoder: EncoderState::init(e, f),
-            starburst_time_encoder: EncoderState::init(g, h),
-            starburst_pct_encoder: EncoderState::init(i, j),
-            burst_count_encoder: EncoderState::init(k, l),
+            encoders: [
+                EncoderState::init(a, b),
+                EncoderState::init(c, d),
+                EncoderState::init(e, f),
+                EncoderState::init(g, h),
+                EncoderState::init(i, j),
+                EncoderState::init(k, l),
+                EncoderState::init(m, n),
+            ],
+
+            display_reset_timer: PolledTimer::new(500_000, pac),
 
             bus_voltage: RangedCounter::new(0, 300),
             ramp_time: RangedCounter::new(1000, 20_000),
             ramp_amp: RangedCounter::new(50, 100),
             starburst_time: RangedCounter::new(0, 2000),
             starburst_pct: RangedCounter::new(0, 50),
-            burst_cnt: RangedCounter::new(0, 5),
+            burst_cnt: RangedCounter::new(1, 3),
+            break_time: RangedCounter { min: 40, max: 400, value: 400 },
             
             charge_voltage: 0,
             ui_com: UiCom::new(pac, 160_000_000),
-            update: UPDATE_COMMANDED_BUS_VOLTAGE | UPDATE_RAMP_TIME,
+            update:
+                UPDATE_COMMANDED_BUS_VOLTAGE |
+                UPDATE_RAMP_TIME |
+                UDPATE_RAMP_AMPLITUDE |
+                UPDATE_STARBURST_TIME |
+                UPDATE_STARBURST_PCT |
+                UPDATE_BREAK_TIME |
+                UPDATE_BURST_COUNT,
         }
     }
 
     pub fn update(&mut self, pac: &Peripherals) -> Result<(), &str> {
-        let (a, b) = (pac.GPIOA.idr().read().idr0().bit_is_set(), pac.GPIOA.idr().read().idr1().bit_is_set());
-        let (c, d) = (pac.GPIOA.idr().read().idr1().bit_is_set(), pac.GPIOA.idr().read().idr2().bit_is_set());
-        let (e, f) = ( pac.GPIOA.idr().read().idr4().bit_is_set(),  pac.GPIOA.idr().read().idr5().bit_is_set());
-        let (g, h) = ( pac.GPIOA.idr().read().idr6().bit_is_set(),  pac.GPIOA.idr().read().idr7().bit_is_set());
-        let (i, j) = ( pac.GPIOB.idr().read().idr0().bit_is_set(),  pac.GPIOB.idr().read().idr1().bit_is_set());
+        let (a, b) = (pac.GPIOA.idr().read().idr0().bit_is_set(),  pac.GPIOA.idr().read().idr1().bit_is_set() );
+        let (c, d) = (pac.GPIOA.idr().read().idr2().bit_is_set(),  pac.GPIOA.idr().read().idr3().bit_is_set() );
+        let (e, f) = (pac.GPIOA.idr().read().idr4().bit_is_set(),  pac.GPIOA.idr().read().idr5().bit_is_set() );
+        let (g, h) = (pac.GPIOA.idr().read().idr6().bit_is_set(),  pac.GPIOA.idr().read().idr7().bit_is_set() );
+        let (i, j) = (pac.GPIOB.idr().read().idr0().bit_is_set(),  pac.GPIOB.idr().read().idr1().bit_is_set() );
         let (k, l) = (pac.GPIOB.idr().read().idr10().bit_is_set(), pac.GPIOB.idr().read().idr11().bit_is_set());
-        self.update |= if self.bus_voltage.update(self.bus_voltage_encoder.update(a, b)) { UPDATE_COMMANDED_BUS_VOLTAGE } else { 0 };
-        self.update |= if self.ramp_time.update(self.ramp_time_encoder.update(c, d) * 500) { UPDATE_RAMP_TIME } else { 0 };
-        self.update |= if self.ramp_amp.update(self.ramp_amplitude_encoder.update(e, f)) { UDPATE_RAMP_AMPLITUDE } else { 0 };
-        self.update |= if self.starburst_time.update(self.starburst_time_encoder.update(g, h) * 10) { UPDATE_STARBURST_TIME } else { 0 };
-        self.update |= if self.starburst_pct.update(self.starburst_pct_encoder.update(i, j)) { UPDATE_STARBURST_PCT } else { 0 };
-        self.update |= if self.burst_cnt.update(self.burst_count_encoder.update(i, j)) { UPDATE_BURST_COUNT } else { 0 };
+        let (m, n) = (pac.GPIOB.idr().read().idr12().bit_is_set(), pac.GPIOB.idr().read().idr13().bit_is_set());
+        
+        let d_enc_1 = self.encoders[0].update(a, b);
+        let d_enc_2 = self.encoders[1].update(c, d);
+        let d_enc_3 = self.encoders[2].update(e, f);
+        let d_enc_4 = self.encoders[3].update(i, j);
+        let d_enc_5 = self.encoders[4].update(h, g);
+        let d_enc_6 = self.encoders[5].update(k, l);
+        let d_enc_7 = self.encoders[6].update(m, n);
+
+        if d_enc_1 != 0 {
+            self.bus_voltage.update(d_enc_1 * 10);
+            self.update |= UPDATE_COMMANDED_BUS_VOLTAGE;
+        }
+
+        if d_enc_2 != 0 {
+            self.ramp_time.update(d_enc_2 * 100);
+            self.update |= UPDATE_RAMP_TIME;
+        }
+
+        if d_enc_3 != 0 {
+            self.ramp_amp.update(d_enc_3 * 2);
+            self.update |= UDPATE_RAMP_AMPLITUDE
+        }
+
+        if d_enc_4 != 0 {
+            self.starburst_time.update(d_enc_4 * 50);
+            self.update |= UPDATE_STARBURST_TIME;
+        }
+
+        if d_enc_6 != 0 {
+            self.starburst_pct.update(d_enc_6 * 2);
+            self.update |= UPDATE_STARBURST_PCT
+        }
+
+        if d_enc_5 != 0 {
+            self.burst_cnt.update(d_enc_5);
+            self.update |= UPDATE_BURST_COUNT;
+        }
+
+        if d_enc_7 != 0 {
+            self.break_time.update(d_enc_7 * 20);
+            self.update |= UPDATE_BREAK_TIME;
+        }
+
+        /*
+          E1  [Display 1]
+          E2  [         ]  E3
+
+          E4  [Display 2]  E6
+          E5  [         ]  E7
+         */
+
+        
 
         while let Some(message) = self.ui_com.check(pac) {
             match message {
@@ -197,13 +276,14 @@ impl ControlPanel {
             }
 
             let mut fb = Framebuffer::new();
-            fb.write_string(0, 0, &format!("VBUS: {}V", self.bus_voltage.get()));
-            fb.write_string(13, 0, &format!("| {}V", self.bus_voltage.get()));
+            fb.write_string(0, 0, &format!("VBus: {}V", self.bus_voltage.get()));
+            fb.write_string(12, 0, &format!("({}V)", self.charge_voltage));
             fb.write_string(0, 1, &format!("Ramp: {}.{}ms,", self.ramp_time.get() / 1000, (self.ramp_time.get() % 1000) / 100));
-            fb.write_string(13, 1, &format!(" {}%", self.ramp_amp.get()));
-            fb.write_string(0, 2, &format!("Star: {}.{}ms", self.starburst_time.get() / 1000, (self.starburst_time.get() % 1000) / 100));
-            fb.write_string(13, 2, &format!(" {}%", self.starburst_pct.get()));
-            fb.write_string(0, 3, &format!("Burst Count: {}", self.burst_cnt.get()));
+            fb.write_string(15, 1, &format!("{}%", self.ramp_amp.get()));
+            fb.write_string(0, 2, &format!("Star: {}.{}ms,", self.starburst_time.get() / 1000, (self.starburst_time.get() % 1000) / 100));
+            fb.write_string(15, 2, &format!("{}%", self.starburst_pct.get()));
+            fb.write_string(0, 3, &format!("Burst: {}", self.burst_cnt.get()));
+            fb.write_string(9, 3, &format!("Toff: {}ms", self.break_time.get()));
             vfd::present(pac, &fb);
             self.update = 0;
         }
@@ -229,6 +309,8 @@ impl ControlPanel {
                 .moder1().input()
                 .moder10().input()
                 .moder11().input()
+                .moder12().input()
+                .moder13().input()
         });
         pac.GPIOA.pupdr().modify(|_, w| {
             w
@@ -247,6 +329,8 @@ impl ControlPanel {
                 .pupdr1().pull_up()
                 .pupdr10().pull_up()
                 .pupdr11().pull_up()
+                .pupdr12().pull_up()
+                .pupdr13().pull_up()
         });
     }
 }
