@@ -16,7 +16,7 @@ mod voltage_monitor;
 use init::*;
 
 use tc_com::{TcCom, Message};
-use time;
+use time::{self, PolledTimer};
 
 const KEEPALIVE_SEND_INTERVAL_US: u64 = 10_000;
 const KEEPALIVE_MAX_US: u64 = 20_000;
@@ -64,7 +64,8 @@ unsafe fn main() -> ! {
     loop {
         let t_now = time::time_us(&pac);
 
-        update(&pac, &mut power_state, &system_params, t_now, go);
+        update(&pac, &mut power_state, &system_params, go);
+        go = false;
 
         let dt_keepalive_sent = t_now - t_last_keepalive_sent;
         if dt_keepalive_sent >= KEEPALIVE_SEND_INTERVAL_US {
@@ -77,7 +78,7 @@ unsafe fn main() -> ! {
                 Message::KeepAlive => {
                     t_last_keepalive = t_now;
                 },
-                /*Message::SetRampScale(scale) => {
+                Message::SetRampScale(scale) => {
                     system_params.ramp_amp = scale as u32;
                 },
                 Message::SetStarburstScale(scale) => {
@@ -91,7 +92,7 @@ unsafe fn main() -> ! {
                 },
                 Message::Start => {
                     go = true;
-                },*/
+                },
                 Message::SetChargeVoltage(voltage) => {
                     system_params.charge_voltage_target = voltage as u32;
                 },
@@ -135,8 +136,7 @@ struct BuckProfile {
 
     mode: BuckMode,
 
-    t_mode_start: u64,
-    dt_wick: u64,
+    buck_timer: PolledTimer,
     dt_ramp: u64,
     dt_starburst: u64,
     dt_decay: u64,
@@ -150,7 +150,7 @@ const DECAY_TIME: u64 = 500;
 const WICK_POWER: u16 = 0x2000;
 
 impl SystemParameters {
-    fn create_buck_profile(&self, t_now: u64) -> BuckProfile {
+    fn create_buck_profile(&self, pac: &Peripherals) -> BuckProfile {
         let ramp_power = ((self.ramp_amp * 0xFFFF) / 100) as u16;
         let do_starburst = self.starburst_time != 0;
         let p_ramp_pre_starburst = if do_starburst {
@@ -162,11 +162,10 @@ impl SystemParameters {
         BuckProfile {
             do_starburst,
 
-            t_mode_start: t_now,
+            buck_timer: PolledTimer::new(WICK_TIME, pac),
 
             mode: BuckMode::Wick,
 
-            dt_wick: WICK_TIME,
             dt_ramp: (self.ramp_time - self.starburst_time) as u64,
             dt_starburst: self.starburst_time as u64,
             dt_decay: DECAY_TIME,
@@ -183,52 +182,48 @@ struct PowerSystemState {
 
 const CHARGING_DUTY: u16 = 0x6000;
 
-fn update(pac: &Peripherals, state: &mut PowerSystemState, system_params: &SystemParameters, t_now: u64, start: bool) {
+fn update(pac: &Peripherals, state: &mut PowerSystemState, system_params: &SystemParameters, start: bool) {
     let bus_voltage = voltage_monitor::get_charge_v(pac);
     let charging = bus_voltage < system_params.charge_voltage_target;
     psfb::set_duty(pac, if charging { CHARGING_DUTY } else { 0 });
-    if charging {
-        rgb::set_color(pac, COLOR_CHARGE);
-    } else {
-        rgb::set_color(pac, COLOR_IDLE);
-    }
-    
-    /*if state.buck_profile.is_none() {
+
+    if state.buck_profile.is_none() {
         if start {
-            state.buck_profile = Some(system_params.create_buck_profile(t_now));
+            state.buck_profile = Some(system_params.create_buck_profile(pac));
+            rgb::set_color(pac, rgb::COLOR_FIRE);
         }
     }
     if let Some(profile) = &mut state.buck_profile {
-        let t = t_now - profile.t_mode_start;
         let mut end = false;
         let buck_power = match profile.mode {
             BuckMode::Wick => {
-                if t >= profile.dt_wick {
+                if profile.buck_timer.check_and_roll_over_with_period(pac, profile.dt_ramp) {
                     profile.mode = BuckMode::Ramp;
-                    profile.t_mode_start -= profile.dt_wick;
                 }
                 WICK_POWER
             },
             BuckMode::Ramp => {
-                if t >= profile.dt_ramp {
+                let next_period = if profile.do_starburst { profile.dt_starburst } else { profile.dt_decay };
+                let (ramp_done, t) = profile.buck_timer.check_and_roll_over_with_period_and_read(pac, next_period);
+                if ramp_done {
                     profile.mode = if profile.do_starburst { BuckMode::Sarburst } else { BuckMode::Decay };
-                    profile.t_mode_start -= profile.dt_ramp;
                     profile.p_ramp_pre_starburst
                 } else {
                     (((profile.p_ramp_pre_starburst - WICK_POWER) as u64 * t) / profile.dt_ramp) as u16 + WICK_POWER
                 }
             },
             BuckMode::Sarburst => {
-                if t >= profile.dt_starburst {
+                let (starburst_done, t) = profile.buck_timer.check_and_roll_over_with_period_and_read(pac, profile.dt_decay);
+                if starburst_done {
                     profile.mode = BuckMode::Decay;
-                    profile.t_mode_start -= profile.dt_starburst;
                     profile.p_starburst
                 } else {
                     (((profile.p_starburst - profile.p_ramp_pre_starburst) as u64 * t) / profile.dt_starburst) as u16 + profile.p_ramp_pre_starburst
                 }
             },
             BuckMode::Decay => {
-                if t >= profile.dt_decay {
+                let (decay_done, t) = profile.buck_timer.check_and_read(pac);
+                if decay_done {
                     end = true;
                     0
                 } else {
@@ -239,8 +234,9 @@ fn update(pac: &Peripherals, state: &mut PowerSystemState, system_params: &Syste
         qcw_buck::set_duty(pac, buck_power);
         if end {
             state.buck_profile = None;
+            rgb::set_color(pac, rgb::COLOR_IDLE);
         }
-    }*/
+    }
 }
 
 fn fatal_error(pac: &pac::Peripherals) -> ! {

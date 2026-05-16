@@ -18,6 +18,23 @@ impl PolledTimer {
         self.period <= (t_now - self.t_start)
     }
 
+    pub fn check_and_read(&self, pac: &Peripherals) -> (bool, u64) {
+        let t_now = crate::time_us(pac);
+        let t = t_now - self.t_start;
+        (self.period <= t, t)
+    }
+
+    pub fn check_and_read_and_reset(&mut self, pac: &Peripherals) -> (bool, u64) {
+        let t_now = crate::time_us(pac);
+        let t = t_now - self.t_start;
+        if self.period <= t {
+            self.t_start = t_now;
+            (true, t)
+        } else {
+            (false, t)
+        }
+    }
+
     pub fn check_and_reset(&mut self, pac: &Peripherals) -> bool {
         let t_now = crate::time_us(pac);
         if self.period <= (t_now - self.t_start) {
@@ -28,6 +45,10 @@ impl PolledTimer {
         }
     }
 
+    pub fn read(&self, pac: &Peripherals) -> u64 {
+        crate::time_us(pac) - self.t_start
+    }
+
     pub fn check_and_roll_over(&mut self, pac: &Peripherals) -> bool {
         let t_now = crate::time_us(pac);
         if self.period <= (t_now - self.t_start) {
@@ -35,6 +56,29 @@ impl PolledTimer {
             true
         } else {
             false
+        }
+    }
+
+    pub fn check_and_roll_over_with_period(&mut self, pac: &Peripherals, period_us: u64) -> bool {
+        let t_now = crate::time_us(pac);
+        if self.period <= (t_now - self.t_start) {
+            self.t_start += self.period;
+            self.period = period_us;
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn check_and_roll_over_with_period_and_read(&mut self, pac: &Peripherals, period_us: u64) -> (bool, u64) {
+        let t_now = crate::time_us(pac);
+        let t = t_now - self.t_start;
+        if self.period <= t {
+            self.t_start += self.period;
+            self.period = period_us;
+            (true, t)
+        } else {
+            (false, t)
         }
     }
 

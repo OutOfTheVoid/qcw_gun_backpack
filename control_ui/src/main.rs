@@ -14,8 +14,6 @@ mod control_panel;
 use init::*;
 use embedded_alloc::LlffHeap;
 
-use crate::vfd::Framebuffer;
-
 extern crate alloc;
 
 #[global_allocator]

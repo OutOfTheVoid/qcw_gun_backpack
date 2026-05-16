@@ -27,8 +27,8 @@ unsafe fn main() -> ! {
     system_init(&pac);
     time::init(&pac);
     rgb::init(&pac);
-    //interrupter::init(&pac);
-    //let mut trigger = Trigger::new(&pac);
+    interrupter::init(&pac);
+    let mut trigger = Trigger::new(&pac);
     let mut backpack = TcCom::new(&pac, 10_000_000);
     let mut control = UiCom::new(&pac, 160_000_000); 
 
@@ -44,7 +44,7 @@ unsafe fn main() -> ! {
     let mut t_last_keepalive_send = 0;
     let mut t_last_keepalive_receive = t_now;
     
-    /*const WICK_TIME: u64 = 500;
+    const WICK_TIME: u64 = 500;
     const DECAY_TIME: u64 = 500;
     let mut ramp_time: u64 = 1000;
     let mut break_time: u64 = 400_000;
@@ -54,7 +54,7 @@ unsafe fn main() -> ! {
     let mut firing: bool = false;
     let mut in_break: bool = false;
     let mut break_timer = PolledTimer::new(0, &pac);
-    */
+    
     loop {
         let t_now = time::time_us(&pac);
 
@@ -91,7 +91,7 @@ unsafe fn main() -> ! {
             match message {
                 CMessage::CommandChargeVoltage(voltage) => {
                     backpack.send(&pac, BMessage::SetChargeVoltage(voltage as u16));
-                },/*
+                },
                 CMessage::CommandRampAmpPct(percent) => {
                     backpack.send(&pac, BMessage::SetRampScale(percent));
                 },
@@ -110,12 +110,12 @@ unsafe fn main() -> ! {
                 },
                 CMessage::CommandBreakTime(time) => {
                     break_time = time as u64 * 1000;
-                }*/
+                }
                 _ => {}
             }
         }
 
-        /*if !firing && trigger.check(&pac) {
+        if !firing && trigger.check(&pac) {
             backpack.send(&pac, BMessage::Start);
             time::delay_us(&pac, 1);
             interrupter::start(&pac, (ramp_time + WICK_TIME + DECAY_TIME) as u16);
@@ -143,7 +143,7 @@ unsafe fn main() -> ! {
                     in_break = false;
                 }
             }
-        }*/
+        }
     }
 }
 
